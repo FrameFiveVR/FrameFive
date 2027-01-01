@@ -1,0 +1,11 @@
+{
+  "schema": "framedrop.install/v1",
+  "name": "FrameFive",
+  "version": "1.0.0",
+  "files": [
+    {
+      "url": "https://raw.githubusercontent.com/FrameFiveVR/FrameFive/main/install/FrameFive-1.0.0.zip",
+      "sha256": "0295e97c5616ca3d9d0fd7df0d3f8b5db23ea946b2b002f5672de7e705247436"
+    }
+  ]
+}

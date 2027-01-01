@@ -1,0 +1,65 @@
+{
+  "compiler": "LLVM (http://llvm.org/): LLVM version 1.0 Optimized build. ",
+  "fsr": {
+    "commit": "a21ffb8f6c13233ba336352bdff293894c706575",
+    "files": {
+      "ffx_a.h": "f60e2722fcd13989523b9164d776ab382b3692791767f3bf8bb19967f763f3fb",
+      "ffx_fsr1.h": "93c3922362ea7fc99cbcc698ca30c98de4f8c246d1fbb0b09e015ddef38ce3a5",
+      "license.txt": "db089274ce766da70f5b7d791029c3486f9f9e27c8c79c652689603d3192e802"
+    }
+  },
+  "pipes": {
+    "vr_camera_easu": {
+      "draw_modifier": 5,
+      "header_sha256": "e39365449b834e1e077e27121aeaf17db49c4491a3419f3b404f4a1378329b89",
+      "manifest_sha256": "5d8f99370aaff1ddfc086ed3b2306920bbbac4f517b04e9779e785a8c50e61bf",
+      "no_relocations": true,
+      "pipe_sha256": "b3db47f49f7f6c1b85274b79666160d4616fe010cd63e4acd7b5231db6f26476",
+      "ps_const_table_dword": 1,
+      "ps_texture_table_dword": 2,
+      "target": "gfx1013"
+    },
+    "vr_camera_prepare": {
+      "draw_modifier": 5,
+      "header_sha256": "7cc602552783806a35228e1d11bc65953a5e24e32d99c283805c0ffb37633ef6",
+      "manifest_sha256": "66225784ddbad29e7aa0a51a5c914682bb35bd625bfcb7b499064148fa531347",
+      "no_relocations": true,
+      "pipe_sha256": "4dadce73359b370c7245320e307bfec469ebac490cce8d346a0316fb2eea024b",
+      "ps_const_table_dword": 1,
+      "ps_texture_table_dword": 2,
+      "target": "gfx1013"
+    },
+    "vr_camera_rcas": {
+      "draw_modifier": 5,
+      "header_sha256": "bb180926d88aef23ee8201a342b3b386715dc4b50ecc7e59d5e0de4fac4f327a",
+      "manifest_sha256": "8a2296d2e01d48d21b9fd72b323f221a93f45e2e81d6fc08bd38e8ed2402bb24",
+      "no_relocations": true,
+      "pipe_sha256": "f99358af25c6c59578cef653e9cace1a35cdeac47792653c03f05de13b869c39",
+      "ps_const_table_dword": 1,
+      "ps_texture_table_dword": 2,
+      "target": "gfx1013"
+    },
+    "vr_camera_spatial": {
+      "draw_modifier": 5,
+      "header_sha256": "bebc3fc3dbc8da7ef788e9db1fc5925e5ed74a932f5980037658ca26aefadfa3",
+      "manifest_sha256": "baaa30ec99d4333e23150f2f13e29cc9d354e34c8772f9fdbd9ae354bf77b79a",
+      "no_relocations": true,
+      "pipe_sha256": "6dfd6fb1e6c710084b5c2e7e5a7c0c7a65ebe15d030c85955e252a743889e808",
+      "ps_const_table_dword": 1,
+      "ps_texture_table_dword": 2,
+      "target": "gfx1013"
+    },
+    "vr_camera_temporal": {
+      "draw_modifier": 5,
+      "header_sha256": "a0ea83a5fbd63b41df790422800ad144066171fab8608686f83ad9252c9c6b13",
+      "manifest_sha256": "a9ef3e39d5e20c4911f9686c15d1fc0464d2c7da8ac5a262500eea7b9486f278",
+      "no_relocations": true,
+      "pipe_sha256": "df16ab2a3f0e60e79be461e13c882c103f96e24146fc2d632f78d6398f76f9ce",
+      "ps_const_table_dword": 1,
+      "ps_texture_table_dword": 2,
+      "target": "gfx1013"
+    }
+  },
+  "source_commit": "dde308eda44d04634ae34bac7e05de84a3eabc05",
+  "target": "gfx1013"
+}

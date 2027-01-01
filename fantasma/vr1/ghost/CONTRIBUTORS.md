@@ -1,0 +1,62 @@
+# Contributors
+
+Everyone whose code or files are in Ghost VR. Makers of the mods in the Mods tab are credited on their own mod's page,
+and the projects Ghost VR is built on are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Code
+
+- **[F4b11](https://theghostonline.dev/F4b11)**: Half-Life: Alyx: the current Steam version draws again, left-handed play, and the City 17 loading screen
+- **[asylumexp](https://theghostonline.dev/asylumexp)**: Sense controller rumble in PC games
+- **[mtp](https://theghostonline.dev/mtp)**: firmware 12.40 with hand tracking, and Astro Bot's sharper picture, 120 fps, DualSense triggers and headset rumble; eye tracking inside PS4 games and the smoothing that follows the eyes (SummerLessonVR2), how Unreal's PS VR plugin is switched to 90 and 120 frames a second, and the shortcut of the menu in the headset
+- **yamahadx7**: DiRT Rally VR no longer asking to recalibrate the camera
+- **milpugeda**: Sense trigger effects on firmware 12.40
+- **[playsamay4](https://theghostonline.dev/playsamay4)**: firmware 11.60 and Astro Bot's black levels
+- **[ivmreg](https://theghostonline.dev/ivmreg)**: firmware 9.05, and the notice that says why PS VR2 didn't start
+
+Open code inside the features every game has:
+
+- **AMD FidelityFX CAS** (MIT): sharpening, in every game
+- **AMD FidelityFX FSR 1 (EASU)** (MIT): upscaling, in every game
+- **AMD FidelityFX SDK** (MIT): the interface our upscaler speaks, in PC games with AI upscaling
+- **FXAA 3.11 by Timothy Lottes, NVIDIA** (BSD 3-clause): smoothing edges, in every game
+- **Inter by Rasmus Andersson** (SIL Open Font License 1.1): the letters of the menu in the headset
+- **ps5-hwinfo by drakmor and ps5upload by phantomptr** (GPL-3.0): how the console's sensors are read, in the performance view
+
+## Firmware
+
+A firmware only works because someone sent its files from their own console.
+
+| Firmware | Files from |
+|---|---|
+| 13.42 | js |
+| 13.40 | damimimi, jarmster |
+| 13.20 | Izzysin, Gitlizard2 |
+| 13.00 | deadhead, fwadfthy, Dmullen96 |
+| 12.70 | Charley, Dark, H1Vltg3 |
+| 12.60 | My2centsURwelcome |
+| 12.40 | mtp |
+| 12.20 | Und3adShr3d, mschifino |
+| 12.02 | Vince559 |
+| 12.00 | sagacity |
+| 11.60 | playsamay4, jimicaoo |
+| 11.40 | scrdcow, impurfect |
+| 11.00 | Cosmo099 |
+| 10.60 | Micael Azevedo, hsv2049cs |
+| 10.40 | astrobot, ytc44 |
+| 10.20 | GametimeUK, PerfectKiki |
+| 10.01 | starman, S4m1n9 |
+| 10.00 | hu601 |
+| 9.60 | marrinerwolverine, BrivsMekis |
+| 9.40 | salshaikh |
+| 9.20 | ps5retroagogo |
+| 9.05 | ivmreg |
+| 9.00 | HAKIM, vnall |
+| 8.60 | Slim Jack |
+| 8.40 | Vorenu5 |
+| 7.61 | tvk-source (TVK) |
+| 7.40 | PRINC3 ALI |
+| 7.20 | Vincenzo, tertiumndatur |
+| 5.50 | HeadsetHero5.50, rmznoky |
+
+Want a different name here, a link, or to be taken off? Say so on [Discord](https://discord.gg/PU9Er858Qp) or open an
+issue. How to get on this list is in [CONTRIBUTING.md](CONTRIBUTING.md).

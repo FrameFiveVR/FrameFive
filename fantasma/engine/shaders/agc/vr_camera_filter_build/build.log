@@ -1,0 +1,16 @@
+source dde308eda44d04634ae34bac7e05de84a3eabc05
+compiler LLVM (http://llvm.org/): LLVM version 1.0 Optimized build. 
+  wrote vr_camera_prepare.pipe
+  wrote vr_camera_temporal.pipe
+  wrote vr_camera_spatial.pipe
+  wrote vr_camera_easu.pipe
+  wrote vr_camera_rcas.pipe
+Building 5 AGC pipeline(s) with amdllpc (gfx1013)...
+  vr_camera_prepare: gs=204B ps=936B esgs_itemsize=1 draw_modifier=0x5 user_dwords(const_vs=-1,const_ps=1,vtx=-1,tex=2) write(vs=1,ps=3)
+  vr_camera_temporal: gs=204B ps=2244B esgs_itemsize=1 draw_modifier=0x5 user_dwords(const_vs=-1,const_ps=1,vtx=-1,tex=2) write(vs=1,ps=3)
+  vr_camera_spatial: gs=204B ps=580B esgs_itemsize=1 draw_modifier=0x5 user_dwords(const_vs=-1,const_ps=1,vtx=-1,tex=2) write(vs=1,ps=3)
+  vr_camera_easu: gs=204B ps=2364B esgs_itemsize=1 draw_modifier=0x5 user_dwords(const_vs=-1,const_ps=1,vtx=-1,tex=2) write(vs=1,ps=3)
+  vr_camera_rcas: gs=204B ps=540B esgs_itemsize=1 draw_modifier=0x5 user_dwords(const_vs=-1,const_ps=1,vtx=-1,tex=2) write(vs=1,ps=3)
+OK
+
+Done. Send back, from app/engine/shaders/agc:

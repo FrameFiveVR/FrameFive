@@ -1,0 +1,9 @@
+fantasma/build/
+fantasma/app_quest/build/
+fantasma/app_quest/terceiros/openxr/arm64-v8a/
+*.elf
+*.o
+*.prx
+*.sprx
+__pycache__/
+fantasma/app_frame/build/

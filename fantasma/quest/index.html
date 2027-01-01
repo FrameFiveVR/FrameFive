@@ -1,0 +1,536 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 LPZ (NexoVR). Additional terms under GPL section 7: see NOTICE.md -->
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Headset Fantasma</title>
+<style>
+body{font:24px system-ui;background:#18285a;color:#ebf0fa;display:grid;place-items:center;min-height:90vh;text-align:center}
+button,select{font:bold 28px system-ui;padding:20px 40px;margin:10px;border:0;border-radius:16px;background:#ffd700;color:#18285a}
+button:disabled{opacity:.4}
+</style>
+<main><h1>Headset Fantasma</h1><p id="t">Ligando...</p><button id="b" disabled>Ver dentro do Quest</button><button id="tv" disabled>Olhar pela TV</button>
+<p>Imagem: <select id="qual"><option value="4,25">Leve</option><option value="5,40">Média</option><option value="6,70" selected>Alta</option><option value="6,100">Máxima (Wi-Fi forte)</option></select>
+Centro: <select id="forca"><option value="0">Igual</option><option value="0.7" selected>Mais nítido</option><option value="1.2">Máximo</option></select>
+Realce: <select id="nit"><option value="0">Desligado</option><option value="0.2" selected>Leve</option><option value="0.5">Médio</option></select></p>
+<p>Centralizar: segure o botão Meta do controle direito, ou aperte os dois analógicos por 1 segundo.<br>Os dois analógicos juntos, num toque rápido: botão Options.</p></main>
+<script>
+'use strict';
+const T = document.getElementById('t'), B = document.getElementById('b'), TV = document.getElementById('tv'), Q = document.getElementById('qual'), F = document.getElementById('forca'), NIT = document.getElementById('nit');
+let ws, modos = {}, sessao = 0, seq = 0, centrar = 0, ida = new Map(), rtts = [], eco = 0;
+
+function ligar() {
+  ws = new WebSocket((location.protocol === 'http:' ? 'ws://' : 'wss://') + location.host + '/cabeca');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { if (modos.vr) T.textContent = 'Pronto'; };
+  ws.onclose = () => { T.textContent = 'Sem contato com o PC, tentando de novo...'; setTimeout(ligar, 1000); };
+  ws.onmessage = e => {
+    const d = new DataView(e.data);
+    if (d.byteLength === 64) return anotarQuadro(d);
+    const s = d.getUint32(4, true), t0 = ida.get(s);
+    if (d.getUint32(8, true) !== sessao || t0 === undefined) return;
+    eco = performance.now();
+    rtts.push(eco - t0); if (rtts.length > 90) rtts.shift();
+    ida.delete(s);
+  };
+}
+
+(async () => {
+  const tem = m => navigator.xr.isSessionSupported(m).catch(() => false);
+  if (navigator.xr) modos = { vr: await tem('immersive-vr'), ar: await tem('immersive-ar') };
+  botoes(true);
+  T.textContent = modos.vr ? 'Pronto' : 'Este navegador não tem VR. Abra no Quest.';
+  ligar();
+})();
+function botoes(sim) { B.disabled = !(sim && modos.vr && window.VideoDecoder); TV.disabled = !(sim && modos.ar); }
+
+/* -- de onde cada quadro foi desenhado ("FANQ", ver src/cabeca.h) -- */
+const desenhos = new Array(32), envios = new Array(256), giros = new Float32Array(128);
+let formato = 0, tans = [1.84 * 1.15, 0.95 * 1.15, 1.33 * 1.15, 1.33 * 1.15];
+function anotarQuadro(d) {
+  const f = i => d.getFloat32(i, true), n = d.getUint32(4, true), i = n & 31;
+  desenhos[i] = { codigo: n & 255, seq: d.getUint32(8, true) };
+  giros.set([f(28), f(32), f(36), f(40)], 4 * i);
+  vibrar(0, d.getUint8(12)); vibrar(1, d.getUint8(13));
+  if (f(44) > 0.1) { tans = [f(44), f(48), f(52), f(56)]; formato = d.getUint8(14); }
+}
+
+/* -- video -- */
+const V = { ws: null, dec: null, fila: [], chave: true, cfg: null, chegou: new Map(), erro: '', ultimo: 0, w: 0, h: 0 };
+const M = { rede: 0, dec: [], mostrados: 0, recebidos: 0, descartados: 0, atraso: [], semCodigo: 0, xr: 0, maos: [0, 0], vibrou: 0, corr: [] };
+let cabecaAgora = null;   /* o giro da cabeca no ultimo desenho, para medir quanto o Quest corrige */   /* medidas do trecho */
+const A = { ctx: null, ganho: null, prox: 0 };   /* som do jogo: chega do PS5 em PCM float estereo 48 kHz */
+function nalSPS(b) {
+  for (let i = 0; i + 7 < b.length; i++) if (!b[i] && !b[i+1] && b[i+2] === 1 && (b[i+3] & 31) === 7) return b.subarray(i + 4, i + 7);
+  return null;
+}
+/* HEVC (H.265): acha o SPS (tipo 33), tira os bytes anti-emulacao e monta os codecs hvc1/hev1 */
+function semEP(b) {
+  const o = []; let z = 0;
+  for (let i = 0; i < b.length && o.length <= 32; i++) {
+    if (z >= 2 && b[i] === 3) { z = 0; continue; }
+    o.push(b[i]); z = b[i] === 0 ? z + 1 : 0;
+  }
+  return o;
+}
+function codecsHEVC(b) {
+  let r = null;
+  for (let i = 0; i + 5 < b.length; i++)
+    if (!b[i] && !b[i+1] && b[i+2] === 1 && ((b[i+3] >> 1) & 63) === 33) { r = semEP(b.subarray(i + 5)); break; }
+  if (!r || r.length < 13) return null;
+  const ptl = r[1], espaco = ptl >> 6, tier = (ptl >> 5) & 1, perfil = ptl & 31;
+  let bits = ((r[2] << 24) | (r[3] << 16) | (r[4] << 8) | r[5]) >>> 0, rev = 0;
+  for (let i = 0; i < 32; i++) if (bits & (1 << (31 - i))) rev = (rev | (1 << i)) >>> 0;
+  const compat = rev.toString(16), hx = v => v.toString(16).padStart(2, '0').toUpperCase();
+  const cons = r.slice(6, 12); while (cons.length && cons[cons.length - 1] === 0) cons.pop();
+  const sp = ['', 'A', 'B', 'C'][espaco] || '', base = `${sp}${perfil}.${compat}.${tier ? 'H' : 'L'}${r[12]}`;
+  const c = cons.length ? '.' + cons.map(hx).join('.') : '';
+  return [`hvc1.${base}${c}`, `hev1.${base}${c}`, `hvc1.${base}`, `hev1.${base}`];
+}
+let hevcOK;   /* o navegador do Quest decodifica HEVC? (medido uma vez) */
+/* A captura do sistema (Avcap2) ainda nao abre HEVC: o payload nao resolve
+ * sceAvcap2ReserveMemory/FreeMemory (so existem por NID). Enquanto nao resolver,
+ * pedimos H.264. Virar true quando o payload de captura souber abrir HEVC. */
+const PEDIR_HEVC = true;
+async function suportaHEVC() {
+  if (hevcOK !== undefined) return hevcOK;
+  hevcOK = false;
+  if (!window.VideoDecoder) return false;
+  for (const codec of ['hvc1.1.6.L153.B0', 'hev1.1.6.L153.B0', 'hvc1.1.6.L123.B0', 'hvc1.2.4.L153.B0']) {
+    const s = await VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true, codedWidth: 1920, codedHeight: 1080 }).catch(() => null);
+    if (s && s.supported) { hevcOK = true; break; }
+  }
+  return hevcOK;
+}
+function novoDecodificador() {
+  if (V.dec && V.dec.state !== 'closed') V.dec.close();
+  for (const quadro of V.fila) quadro.close(); V.fila = [];
+  V.chave = true;
+  V.dec = new VideoDecoder({
+    output: f => {
+      const t = V.chegou.get(f.timestamp);
+      if (t !== undefined) M.dec.push(performance.now() - t);
+      for (const k of V.chegou.keys()) if (k <= f.timestamp) V.chegou.delete(k);
+      if (V.fila.length >= 2) { V.fila.shift().close(); M.descartados++; }
+      V.fila.push(f); V.ultimo = performance.now();
+    },
+    error: e => { contar('erro no video: ' + e.message); if (V.ws) { novoDecodificador(); V.ws.send('K'); } },
+  });
+  V.dec.configure(V.cfg);
+}
+async function preparar(b) {
+  let candidatos = codecsHEVC(b);   /* HEVC primeiro: se o fluxo tiver SPS tipo 33 */
+  if (!candidatos) {
+    const p = nalSPS(b);
+    if (p) { const hx = v => v.toString(16).padStart(2, '0'), base = 'avc1.' + hx(p[0]) + hx(p[1]); candidatos = [base + hx(p[2]), base + '34', base + '33']; }
+  }
+  if (!candidatos) { V.erro = 'Vídeo sem ajustes'; return; }
+  for (const codec of candidatos)
+    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
+      const c = { codec, optimizeForLatency: true, hardwareAcceleration, codedWidth: V.w, codedHeight: V.h };
+      const s = await VideoDecoder.isConfigSupported(c).catch(() => null);
+      if (s && s.supported) { V.cfg = c; contar(`decodificador: ${codec} ${hardwareAcceleration} ${V.w}x${V.h}`); novoDecodificador(); V.ws && V.ws.send('K'); return; }
+    }
+  if (V.hevc) {   /* o Quest nao abriu o HEVC: volta para H.264 sem HEVC */
+    contar('HEVC nao abriu, voltando a H.264'); hevcOK = false;
+    const w = V.ws; V.ws = null; if (w) w.close(); ligarVideo(false); return;
+  }
+  V.erro = 'O Quest não abre este vídeo'; contar('nenhum decodificador para ' + candidatos[0]);
+}
+function ligarVideo(hevc) {
+  V.hevc = !!hevc;
+  const [res, mbps] = Q.value.split(',');
+  const w = V.ws = new WebSocket((location.protocol === 'http:' ? 'ws://' : 'wss://') + location.host + `/video?res=${res}&mbps=${mbps}&hevc=${hevc ? 1 : 0}`);
+  w.binaryType = 'arraybuffer'; V.cfg = null; V.erro = 'Esperando a imagem do PS5';
+  w.onclose = () => { if (V.ws === w) { V.erro = 'Sem contato com o PC'; setTimeout(() => V.ws === w && ligarVideo(V.hevc), 1000); } };
+  w.onmessage = e => {
+    const d = new DataView(e.data), b = new Uint8Array(e.data, 16), tipo = d.getUint8(0), chave = d.getUint8(1);
+    if (tipo === 1) { V.w = d.getUint16(2, true); V.h = d.getUint16(4, true); V.cfg = null; preparar(b); return; }
+    if (tipo === 2) {
+      const txt = new TextDecoder().decode(b);
+      if (V.hevc) { contar('captura nao abriu HEVC, voltando a H.264: ' + txt); hevcOK = false; const ww = V.ws; V.ws = null; if (ww) ww.close(); ligarVideo(false); return; }
+      V.erro = 'PS5: ' + txt; return;
+    }
+    if (tipo === 4) { tocarPCM(new Float32Array(e.data, 16)); return; }
+    M.recebidos++;
+    if (!V.cfg || V.dec.state !== 'configured' || (V.chave && !chave)) return;
+    if (V.dec.decodeQueueSize > 8) { contar('decodificador atrasado, recomeça'); novoDecodificador(); w.send('K'); return; }
+    V.chave = false;
+    const timestamp = Number(d.getBigUint64(8, true) / 1000n);
+    V.chegou.set(timestamp, performance.now());
+    V.dec.decode(new EncodedVideoChunk({ type: chave ? 'key' : 'delta', timestamp, data: b }));
+  };
+}
+function desligarVideo() {
+  const w = V.ws; V.ws = null;
+  if (w) w.close();
+  if (V.dec && V.dec.state !== 'closed') V.dec.close();
+  for (const quadro of V.fila) quadro.close(); V.fila = [];
+  V.dec = null; V.chegou.clear();
+  if (A.ctx) { A.ctx.close().catch(() => 0); A.ctx = null; A.ganho = null; }
+}
+/* O som precisa nascer de um toque do usuario (politica do navegador); por isso criamos no clique de entrar. */
+function iniciarAudio() {
+  try {
+    if (!A.ctx) {
+      A.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' });
+      A.ganho = A.ctx.createGain(); A.ganho.gain.value = 1; A.ganho.connect(A.ctx.destination);
+    }
+    A.ctx.resume().catch(() => 0); A.prox = 0;
+  } catch (e) { A.ctx = null; contar('sem som: ' + e.message); }
+}
+/* Toca um pedaco de PCM que chegou. Agenda um atras do outro com uma folga curta; se atrasar ou adiantar demais, re-sincroniza. */
+function tocarPCM(f) {
+  if (!A.ctx || A.ctx.state !== 'running') return;
+  const n = f.length >> 1;
+  if (!n) return;
+  const ab = A.ctx.createBuffer(2, n, 48000), L = ab.getChannelData(0), R = ab.getChannelData(1);
+  for (let i = 0; i < n; i++) { L[i] = f[2 * i]; R[i] = f[2 * i + 1]; }
+  const src = A.ctx.createBufferSource(); src.buffer = ab; src.connect(A.ganho);
+  const agora = A.ctx.currentTime;
+  if (A.prox < agora + 0.02 || A.prox > agora + 0.4) A.prox = agora + 0.09;   /* folga ~90 ms */
+  src.start(A.prox); A.prox += n / 48000;
+}
+function contar(x) { if (ws.readyState === 1) ws.send(String(x)); }
+
+/* -- matematica: x,y,z,w -- */
+const mul = (a, b) => [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+                       a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+const xyz = p => [p.x, p.y, p.z];
+let antes = {};
+function velocidades(quem, p, q, t) {      /* pela diferenca entre quadros, no espaco do chao */
+  let lin = [0, 0, 0], ang = [0, 0, 0];
+  const ant = antes[quem];
+  if (ant && t > ant.t && t - ant.t < 100) {
+    const dt = (t - ant.t) / 1000;
+    lin = p.map((v, i) => (v - ant.p[i]) / dt);
+    let d = mul(q, [-ant.q[0], -ant.q[1], -ant.q[2], ant.q[3]]);
+    if (d[3] < 0) d = d.map(v => -v);
+    const s = Math.hypot(d[0], d[1], d[2]);
+    if (s > 1e-7) { const k = 2 * Math.atan2(s, d[3]) / s / dt; ang = [d[0]*k, d[1]*k, d[2]*k]; }
+    lin = lin.map((v, i) => 0.5 * (v + ant.lin[i]));      /* tira um pouco da tremida */
+    ang = ang.map((v, i) => 0.5 * (v + ant.ang[i]));
+  }
+  if (!ant || t !== ant.t) antes[quem] = { p, q, t, lin, ang };
+  return [lin, ang];
+}
+
+function enviar(pose, t) {
+  if (ws.readyState !== 1 || ws.bufferedAmount > 800) return;
+  const p = xyz(pose.transform.position), o = pose.transform.orientation, q = [o.x, o.y, o.z, o.w];
+  const [lin, ang] = velocidades('cabeca', p, q, t);
+  let olhos = 0.063;
+  if (pose.views.length >= 2) {
+    const a = xyz(pose.views[0].transform.position), b = xyz(pose.views[1].transform.position);
+    olhos = Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+  }
+  const agora = performance.now(), d = new DataView(new ArrayBuffer(80));
+  d.setUint32(0, 0x314e4146, true);                        /* "FAN1" */
+  d.setUint32(4, ++seq, true);
+  d.setUint32(8, sessao, true);
+  d.setUint16(12, pose.emulatedPosition ? 1 : 3, true);    /* 1 = giro, 2 = posicao */
+  d.setUint16(14, centrar & 0xffff, true);                 /* muda quando e para centralizar */
+  d.setBigUint64(16, BigInt(Math.round(agora * 1000)), true);
+  const f = [...p, ...q, ...lin, ...ang, olhos];
+  f.forEach((v, i) => d.setFloat32(24 + 4 * i, v, true));  /* ate o byte 80 */
+  ida.set(seq, agora);
+  envios[seq & 255] = { seq, t: agora };
+  if (ida.size > 200) ida.delete(ida.keys().next().value);
+  ws.send(d.buffer);
+}
+
+/* -- o campo de visao deste Quest ("FANV"): o PS5 so manda o que aparece, com folga para a cabeca virar -- */
+function enviarVisao(pose) {
+  if (ws.readyState !== 1 || pose.views.length < 2) return;
+  const lados = [0, 0, 0, 0];
+  for (const v of pose.views) {
+    const m = v.projectionMatrix, e = (1 - m[8]) / m[0], d = (1 + m[8]) / m[0], dir = v.eye === 'right';
+    [dir ? d : e, dir ? e : d, (1 + m[9]) / m[5], (1 - m[9]) / m[5]].forEach((x, i) => { lados[i] = Math.max(lados[i], x); });
+  }
+  const d = new DataView(new ArrayBuffer(80)), folga = [5, 5, 3, 3];
+  d.setUint32(0, 0x564e4146, true);
+  lados.forEach((x, i) => d.setFloat32(24 + 4 * i, Math.tan(Math.min(1.3, Math.atan(x) + folga[i] * Math.PI / 180)), true));
+  d.setFloat32(40, Number(F.value), true);
+  ws.send(d.buffer);
+}
+
+/* -- os controles ("FANC", ver src/cabeca.h): um pacote por mao, sempre os dois -- */
+let juntos = 0, options = 0, maos = [null, null], tremendo = [0, 0], ultimaMao = [null, null];
+const byte = v => Math.max(0, Math.min(255, Math.round(v))), eixo = v => byte(128 + 127 * (v || 0));
+function enviarMaos(xr, f, chao, t) {
+  if (ws.readyState !== 1 || ws.bufferedAmount > 800) return;
+  const agora = performance.now(), fontes = [null, null];
+  for (const s of xr.inputSources) if (s.gamepad && !s.hand && s.gripSpace && s.handedness !== 'none') fontes[s.handedness === 'right' ? 1 : 0] = s;
+  /* o navegador guarda o botao de menu para si: os dois analogicos juntos fazem o papel dele */
+  const clique = s => !!(s && s.gamepad.buttons[3] && s.gamepad.buttons[3].pressed), dois = clique(fontes[0]) && clique(fontes[1]);
+  if (dois && !juntos) juntos = agora;
+  if (dois && juntos > 0 && agora - juntos > 1000) { centrar++; juntos = -1; }       /* -1 = ja centralizou */
+  if (!dois && juntos) { if (juntos > 0) options = agora + 120; juntos = 0; }
+  for (let m = 0; m < 2; m++) {
+    const s = fontes[m], d = new DataView(new ArrayBuffer(80));
+    d.setUint32(0, 0x434e4146, true);                      /* "FANC" */
+    d.setUint32(4, seq, true); d.setUint32(8, sessao, true);
+    let bits = m ? 4 : 0, temPose = false;
+    d.setBigUint64(16, BigInt(Math.round(agora * 1000)), true);
+    d.setUint8(78, 128); d.setUint8(79, 128);
+    if (s) {
+      bits |= 2;
+      const g = s.gamepad, b = k => g.buttons[k] || { pressed: false, touched: false, value: 0 };
+      let bt = 0, tq = 0;
+      [0, 1, 4, 5, 3].forEach((k, i) => { if (b(k).pressed && !(k === 3 && juntos)) bt |= 1 << i; if (b(k).touched) tq |= 1 << i; });
+      if (m && agora < options) bt |= 32;
+      d.setUint8(14, bt); d.setUint8(15, tq);
+      d.setUint8(76, byte(b(0).value * 255)); d.setUint8(77, byte(b(1).value * 255));
+      d.setUint8(78, eixo(g.axes[2])); d.setUint8(79, eixo(g.axes[3]));
+      const pega = f.getPose(s.gripSpace, chao), mira = f.getPose(s.targetRaySpace, chao);
+      if (pega && mira) {
+        bits |= 1;
+        const p = xyz(pega.transform.position), o = mira.transform.orientation, q = [o.x, o.y, o.z, o.w];
+        const [lin, ang] = velocidades(m, p, q, t);
+        [...p, ...q, ...lin, ...ang].forEach((v, i) => d.setFloat32(24 + 4 * i, v, true));   /* ate o byte 76 */
+        ultimaMao[m] = { p, q, quando: agora }; temPose = true;
+      }
+    }
+    /* Carencia: o rastreio do Quest pisca direto. Se largamos o controle (rastreado 0), o jogo poe a
+       qualidade em 0 e NAO volta a reconhece-lo. Entao seguramos a ultima pose boa (velocidade 0) enquanto
+       o controle existe, ou por 2 s se ele sumiu, mantendo rastreado = 1. */
+    if (!temPose && ultimaMao[m] && (s || agora - ultimaMao[m].quando < 2000)) {
+      const { p, q } = ultimaMao[m];
+      [...p, ...q, 0, 0, 0, 0, 0, 0].forEach((v, i) => d.setFloat32(24 + 4 * i, v, true));
+      bits |= 2 | 1; temPose = true;
+    }
+    if (!temPose) delete antes[m];
+    d.setUint16(12, bits, true);
+    if (s) maos[m] = s;
+    M.maos[m] += bits & 1;
+    ws.send(d.buffer);
+  }
+}
+/* a forca de agora vem em cada quadro do PS5: um pulso curto, renovado enquanto durar */
+function vibrar(m, forca) {
+  const g = maos[m] && maos[m].gamepad, h = g && g.hapticActuators && g.hapticActuators[0], agora = performance.now();
+  if (!h) return;
+  if (forca) { if (agora - tremendo[m] > 40) { tremendo[m] = agora; M.vibrou++; h.pulse(forca / 255, 80).catch(() => 0); } }
+  else tremendo[m] = 0;
+}
+
+function programa(gl, vs, fs) {
+  const pr = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, '#version 300 es\nprecision highp float;precision highp int;' + s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw Error('desenho: ' + gl.getShaderInfoLog(o));
+    gl.attachShader(pr, o);
+  }
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw Error('desenho: ' + gl.getProgramInfoLog(pr));
+  const u = {}, n = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const k = gl.getActiveUniform(pr, i).name.replace('[0]', ''); u[k] = gl.getUniformLocation(pr, k); }
+  return { pr, u };
+}
+function textura(gl) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return t;
+}
+
+/* -- uma placa com o estado, presa ao olhar, 1,2 m a frente -- */
+function placa(gl) {
+  const { pr, u } = programa(gl, `uniform mat4 p,v;out vec2 c;
+    void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1);c=vec2(a.x,1.-a.y);gl_Position=p*v*vec4((a.x-.5)*.6,(a.y-.5)*.15-.45,-1.2,1.);}`,
+    'uniform sampler2D s;in vec2 c;out vec4 o;void main(){o=texture(s,c);}');
+  const tx = textura(gl), c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+  const g = c.getContext('2d');
+  return {
+    texto(x) {
+      g.fillStyle = '#18285a'; g.fillRect(0, 0, 1024, 256);
+      g.fillStyle = '#ffd700'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      x.forEach((l, i) => g.fillText(l, 512, 84 + 88 * i, 990));
+      gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    },
+    desenhar(p, v) {
+      gl.useProgram(pr); gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.uniformMatrix4fv(u.p, false, p); gl.uniformMatrix4fv(u.v, false, v); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+  };
+}
+
+/* -- a imagem do PS5 -- *
+ * A TV mostra os dois olhos lado a lado abaixo da faixa, deformados se o formato
+ * nao for 0 (src/cabeca.h; a conta se desfaz aqui), e o numero do quadro na
+ * faixa de cima, em 12 casas de 1/32 da largura. O numero diz de que giro de
+ * cabeca a imagem foi desenhada; ela e posta no mundo nesse giro, e a cabeca de
+ * agora olha para ela. Assim virar a cabeca nao espera a rede. */
+const CODIGO = `uniform sampler2D s;
+  int casa(int k){return textureLod(s,vec2((float(k)+.5)/36.,.025),0.).g>.5?1:0;}
+  int codigo(){int c=0,p=0;for(int k=2;k<10;k++){int b=casa(k);c=c*2+b;p^=b;}
+    return casa(0)==1&&casa(1)==0&&casa(11)==1&&casa(10)==p?c:-1;}`;
+function tela(gl) {
+  const im = programa(gl, CODIGO + `uniform mat4 p;uniform mat3 v;uniform vec4 giros[32],agora,tans;uniform int olho;out vec2 c;
+    vec3 gira(vec4 q,vec3 a){return a+2.*cross(q.xyz,cross(q.xyz,a)+q.w*a);}
+    /* a placa passa 25% da imagem de cada lado: num giro rapido, a borda repete os pontos da beira em vez de preto */
+    void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1)*1.5-.25;int n=codigo();
+      vec4 q=n<0?agora:giros[n&31];if(dot(q,q)<.5)q=agora;
+      vec4 t=olho==0?tans:tans.yxzw;
+      c=vec2(mix(-t.x,t.y,a.x),mix(t.w,-t.z,a.y));
+      gl_Position=p*vec4(v*gira(normalize(q),vec3(mix(-t.x,t.y,a.x),mix(-t.w,t.z,a.y),-1.)),1.);}`,
+    `uniform sampler2D s;uniform int olho;uniform vec4 tans;uniform float centro,alto,nit;uniform vec2 px;in vec2 c;out vec4 o;
+     /* Realce adaptativo (a ideia do CAS da AMD, licenca MIT; conta escrita aqui), fraco de proposito: realce forte
+        volta a mostrar o "pixel" e o serrilhado. Age menos onde ja ha contraste, sem halo. nit 0 = desligado. */
+     vec3 nitido(vec2 q){vec3 c0=texture(s,q).rgb;if(nit<=0.)return c0;
+       vec3 a=texture(s,q-vec2(0.,px.y)).rgb,b=texture(s,q-vec2(px.x,0.)).rgb,d=texture(s,q+vec2(px.x,0.)).rgb,e=texture(s,q+vec2(0.,px.y)).rgb;
+       vec3 mn=min(min(min(a,b),min(d,e)),c0),mx=max(max(max(a,b),max(d,e)),c0);
+       vec3 w=sqrt(clamp(min(mn,1.-mx)/max(mx,vec3(1e-4)),0.,1.))*(-1./mix(8.,5.,nit));
+       return clamp((c0+(a+b+d+e)*w)/(1.+4.*w),0.,1.);}
+     float lugar(float x,float a,float b){float l=x<0.?a:b,d=min(abs(x)/l,1.);
+       return (a+sign(x)*l*d*(1.+centro)/(1.+centro*d))/(a+b);}
+     void main(){vec4 t=olho==0?tans:tans.yxzw;
+       vec2 p=vec2(lugar(c.x,t.x,t.y),lugar(c.y,t.z,t.w));
+       o=vec4(nitido(vec2((clamp(p.x,.001,.999)+float(olho))*.5,.05+min(p.y,.999)*alto)),1.);}`);
+  const le = programa(gl, 'void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1);gl_Position=vec4(a*2.-1.,0.,1.);}',
+    CODIGO + 'out vec4 o;void main(){int c=codigo();o=c<0?vec4(0.,0.,0.,1.):vec4(float(c)/255.,1.,0.,1.);}');
+  const tx = textura(gl), mini = textura(gl), fb = gl.createFramebuffer(), px = new Uint8Array(4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, mini, 0);
+  let tem = false, n = 0;
+  return {
+    get tem() { return tem; },
+    receber() {                       /* o quadro mais novo, se chegou um */
+      if (!V.fila.length) return;
+      const quadro = V.fila.shift();
+      gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, quadro);
+      quadro.close(); tem = true; M.mostrados++;
+      if (n++ % 15) return;           /* ler de volta custa: so de vez em quando, para medir */
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, 1, 1);
+      gl.useProgram(le.pr); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const d = px[1] ? desenhos[px[0] & 31] : null, e = d && d.codigo === px[0] ? envios[d.seq & 255] : null;
+      if (e && e.seq === d.seq) M.atraso.push(performance.now() - e.t); else M.semCodigo++;
+      if (d && cabecaAgora) {         /* quantos graus o Quest gira a imagem para a cabeca de agora */
+        const g = giros.subarray(4 * (px[0] & 31), 4 * (px[0] & 31) + 4), h = cabecaAgora;
+        const p = Math.min(1, Math.abs(g[0] * h.x + g[1] * h.y + g[2] * h.z + g[3] * h.w));
+        M.corr.push(2 * Math.acos(p) * 180 / Math.PI);
+      }
+    },
+    desenhar(olho, p, v, agora) {
+      const u = im.u;
+      gl.useProgram(im.pr); gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.uniformMatrix4fv(u.p, false, p);
+      gl.uniformMatrix3fv(u.v, false, [v[0], v[1], v[2], v[4], v[5], v[6], v[8], v[9], v[10]]);
+      gl.uniform4fv(u.giros, giros); gl.uniform4fv(u.agora, agora); gl.uniform4fv(u.tans, tans); gl.uniform1i(u.olho, olho);
+      gl.uniform1f(u.centro, formato ? (formato - 1) / 100 : 0); gl.uniform1f(u.alto, formato ? .95 : 8 / 9);
+      gl.uniform1f(u.nit, Number(NIT.value)); gl.uniform2f(u.px, 1 / (V.w || 1920), 1 / (V.h || 1080));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+  };
+}
+const meio = l => l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : NaN, pior = l => l.length ? Math.max(...l) : NaN;
+
+async function entrar(video) {
+  let xr;
+  botoes(false);
+  contar('botao: ' + (video ? 'dentro do Quest' : 'pela TV'));
+  if (video) iniciarAudio();   /* criar o som aqui, ainda dentro do toque do botao */
+  try {
+    xr = await navigator.xr.requestSession(video ? 'immersive-vr' : 'immersive-ar', { requiredFeatures: ['local-floor'] });
+    xr.addEventListener('end', () => { desligarVideo(); botoes(true); T.textContent = 'Pronto'; });
+    contar('sessao aberta');
+    const gl = document.createElement('canvas').getContext('webgl2', { xrCompatible: true, alpha: true, antialias: false });
+    if (!gl) throw Error('sem WebGL 2');
+    /* Nitidez: desenhar na resolucao da propria tela do Quest (o padrao e menor e o Quest amplia, borrando),
+       e sem foveacao (que borra as bordas). A imagem do PS5 ja e maior que a tela, entao cada ponto conta. */
+    /* O navegador do Quest 2 diz escala nativa 1,0 e desenha 1440x1584 por olho (medido: "tela do Quest: 2880x1584"),
+       abaixo da tela de 1832x1920: o Quest amplia e borra. 1,4 da ~2016x2218 por olho, um pouco acima da tela no
+       centro da lente; o nosso desenho e um quadro so por olho, barato mesmo assim. */
+    const nativa = XRWebGLLayer.getNativeFramebufferScaleFactor ? XRWebGLLayer.getNativeFramebufferScaleFactor(xr) : 1;
+    const escala = Math.max(1.4, nativa);
+    let cam;
+    try { cam = new XRWebGLLayer(xr, gl, { depth: false, stencil: false, antialias: false, framebufferScaleFactor: escala }); }
+    catch (e) { cam = new XRWebGLLayer(xr, gl, { depth: false, stencil: false, antialias: false }); }
+    if ('fixedFoveation' in cam) cam.fixedFoveation = 0;
+    await xr.updateRenderState({ baseLayer: cam });
+    contar(`tela do Quest: ${cam.framebufferWidth}x${cam.framebufferHeight} (escala pedida ${escala.toFixed(2)}, nativa ${nativa.toFixed(2)})`);
+    const hz = xr.supportedFrameRates ? [...xr.supportedFrameRates] : [];
+    const chao = await xr.requestReferenceSpace('local-floor'), olhar = await xr.requestReferenceSpace('viewer');
+    sessao = crypto.getRandomValues(new Uint32Array(1))[0] || 1; seq = 0; antes = {}; juntos = 0; options = 0; tremendo = [0, 0]; maos = [null, null]; ultimaMao = [null, null]; ida.clear(); rtts = []; eco = 0;
+    desenhos.fill(undefined); envios.fill(undefined); giros.fill(0);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
+    contar('preparando o desenho');
+    const pl = placa(gl), tl = tela(gl);
+    let visto = 0, escrito = 0, relato = performance.now(), disse = false;
+    if (video) ligarVideo(PEDIR_HEVC && await suportaHEVC());
+    chao.addEventListener('reset', () => { antes = {}; centrar++; });
+    const passo = (t, f) => {
+      xr.requestAnimationFrame(passo);
+      const pose = f.getViewerPose(chao), agora = performance.now();
+      if (pose) { enviar(pose, t); enviarMaos(xr, f, chao, t); cabecaAgora = pose.transform.orientation; }
+      if (pose && video && agora - visto > 1000) { visto = agora; enviarVisao(pose); }
+      M.xr++;
+      if (video) tl.receber();
+      const ps5 = agora - eco < 1000 && rtts.length, vivo = video && tl.tem && agora - V.ultimo < 1000;
+      if (agora - escrito > 500) {
+        escrito = agora;
+        const r = meio(rtts);
+        pl.texto(ws.readyState !== 1 ? ['Sem contato com o PC'] : !ps5 ? ['PS5 não responde', 'Abra o Headset Fantasma']
+          : video ? ['Ligado ao PS5', vivo ? '' : V.erro || 'Esperando a imagem'] : ['Ligado ao PS5', `Ida e volta: ${r.toFixed(0)} ms (pior ${pior(rtts).toFixed(0)})`]);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, cam.framebuffer);
+      gl.clearColor(0, 0, 0, video ? 1 : 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      const v2 = f.getViewerPose(olhar);
+      if (pose && v2) pose.views.forEach((v, i) => {
+        const w = cam.getViewport(v), o = v.transform.orientation;
+        gl.viewport(w.x, w.y, w.width, w.height);
+        if (vivo) tl.desenhar(v.eye === 'right' ? 1 : 0, v.projectionMatrix, v.transform.inverse.matrix, [o.x, o.y, o.z, o.w]);
+        if (!vivo || !ps5) pl.desenhar(v2.views[i].projectionMatrix, v2.views[i].transform.inverse.matrix);
+      });
+      if (pose && !disse) {           /* o campo de visao de verdade, para o PS5 desenhar so o que se ve */
+        disse = true;
+        for (const s of xr.inputSources) contar(`controle ${s.handedness}: ${s.profiles[0]}, botoes ${s.gamepad ? s.gamepad.buttons.length : '-'}, eixos ${s.gamepad ? s.gamepad.axes.length : '-'}, vibra ${s.gamepad && s.gamepad.hapticActuators ? s.gamepad.hapticActuators.length : 0}${s.hand ? ', mao' : ''}`);
+        contar(`oculos: ${cam.framebufferWidth}x${cam.framebufferHeight}, taxas ${hz.join(' ')} (agora ${xr.frameRate}), ` + pose.views.map(v => {
+          const m = v.projectionMatrix; return `${v.eye} e${((1 - m[8]) / m[0]).toFixed(3)} d${((1 + m[8]) / m[0]).toFixed(3)} c${((1 + m[9]) / m[5]).toFixed(3)} b${((1 - m[9]) / m[5]).toFixed(3)}`; }).join(', '));
+      }
+      if (agora - relato > 5000) {
+        const s = (agora - relato) / 1000, x = v => v.toFixed(1);
+        contar(`oculos ${x(M.xr / s)} por s; ida e volta ${x(meio(rtts))} ms` + (video ? `; video ${x(M.recebidos / s)} chegam, ${x(M.mostrados / s)} mostrados por s; ` +
+          `abrir ${x(meio(M.dec))} ms (pior ${x(pior(M.dec))}); da cabeca ao desenho ${x(meio(M.atraso))} ms (pior ${x(pior(M.atraso))}); descartados ${M.descartados}; sem codigo ${M.semCodigo}` : '') + `; controles ${x(M.maos[0] / s)} e ${x(M.maos[1] / s)} por s, vibracoes ${M.vibrou}` + (M.corr.length ? `; correcao do giro ${x(meio(M.corr))} graus (pior ${x(pior(M.corr))})` : ''));
+        /* A tela do Quest no multiplo do jogo: 90 quadros -> 90 Hz (um por desenho); 60 -> 120 Hz (cada um duas vezes). */
+        if (video && xr.updateTargetFrameRate) {
+          const qps = M.recebidos / s, quer = qps > 78 ? 90 : qps > 30 && qps < 66 ? 120 : 0;
+          if (quer && hz.includes(quer) && xr.frameRate !== quer)
+            xr.updateTargetFrameRate(quer).then(() => contar(`tela do Quest -> ${quer} Hz (o jogo manda ${x(qps)} quadros/s)`), e => contar(`${quer} Hz recusado: ${e.message}`));
+        }
+        M.dec = []; M.atraso = []; M.corr = []; M.mostrados = M.recebidos = M.descartados = M.semCodigo = M.xr = M.vibrou = 0; M.maos = [0, 0]; relato = agora;
+      }
+    };
+    xr.requestAnimationFrame(passo);
+    /* sem esperar: a resposta pode so vir depois de a sessao desenhar, ou nunca */
+    if (video) {
+      const sessao = xr;
+      (async () => {
+        /* Como o PS VR2 no modo 60 -> 120: o jogo desenha 60 e cada quadro aparece exatamente duas vezes,
+           posto no giro de cabeca de agora. 90 repete de um jeito irregular (2,1,2,1) e treme um pouco. */
+        for (const taxa of [120, 90, 60]) {
+          if (!hz.includes(taxa)) continue;
+          if (xr !== sessao) return;
+          try {
+            await sessao.updateTargetFrameRate(taxa);
+            contar('WebXR aceitou ' + taxa + ' Hz. Taxa informada: ' + (sessao.frameRate ?? 'indisponivel'));
+            return;
+          } catch (e) {
+            contar(taxa + ' Hz recusado: ' + e.message);
+          }
+        }
+        contar('WebXR manteve a taxa padrao: ' + (sessao.frameRate ?? 'indisponivel'));
+      })();
+    }
+  } catch (e) {
+    if (xr) xr.end().catch(() => {});
+    T.textContent = 'Não entrou: ' + e.message; contar('nao entrou: ' + e.message); botoes(true);
+  }
+}
+B.onclick = () => entrar(true);
+TV.onclick = () => entrar(false);
+</script></html>
