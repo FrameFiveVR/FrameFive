@@ -4,6 +4,8 @@
 
 Play the PS VR2 games on your own PS5 with a Steam Frame, over Wi-Fi. No PS VR2 and no PC in between.
 
+**A native app, made for the Steam Frame.** FrameFive runs directly on SteamOS. It is not an Android or Quest app, so there is no Android layer in between.
+
 Made by **FrameFiveVR**. The code it builds on is credited under [License and credits](#license-and-credits).
 
 > **This is a beta. Use it at your own risk.**
@@ -82,10 +84,11 @@ Tried on one PS5 (firmware 9.60) and one Steam Frame, mostly in short sessions. 
 |---|---|
 | Synapse | Playable; 40 to 55 pictures a second, differs per start |
 | Another Fisherman's Tale | Good |
-| Red Matter | Good, about 80 pictures a second; short test |
+| Red Matter | Good, about 74 pictures a second. Played for 35 minutes, now and then a short hitch |
 | Red Matter 2 | Good |
 | The 7th Guest VR | Good |
 | Moss | Good, now and then a hitch |
+| Moss: Book II | Good, about 55 pictures a second; short test |
 | Horizon Call of the Mountain | Steady, 60 pictures a second, sharpest in the middle. Choose the option with eye tracking in the game itself: you then choose in its menus by turning your head. The headset's real eye tracking is a test: Settings, Advanced, **Eye tracking**, then restart FrameFive. The picture is then sharpest where you look, but the headset can think more often that you took it off, and show black for half a second |
 | Hubris | Reasonable, about 55 pictures a second; short test |
 | The Walking Dead: Saints & Sinners | Good, with all sounds; now and then a hitch |
